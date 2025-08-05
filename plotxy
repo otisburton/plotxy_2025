@@ -1,0 +1,561 @@
+#!/usr/bin/env python
+__version__ = "0.1.0"
+"""
+plotxy - Configurable 2D XY Scatter Plot Tool
+-------------------------------------------------
+
+This tool generates customizable scatter plots using a YAML or JSON config
+file to define:
+  - CSV input source(s)
+  - x and y axis data mappings
+  - scaling, biasing, and axis limits
+  - filtering conditions
+  - symbol styling
+  - threshold lines (horizontal/vertical)
+  - highlight groups with custom markers/colors/sizes
+
+Typical Usage:
+    plotxy.py path/to/plot.yaml
+
+Expected YAML Configuration Format:
+  Plot2D:
+    source: "file.csv"
+    title: "Plot Title"
+    save_to: "plot.png"
+    x:
+      csvvar: "Time"
+      scale: 1.0
+      label: "Time (s)"
+      lim: [0, 1000]
+      tick_interval: 60
+    y:
+      csvvar: "Altitude"
+      scale: 0.001
+      label: "Altitude (km)"
+      lim: [0, 500]
+    filters:
+      SomeColumn: [value1, value2]
+      AnotherColumn: "> 0"
+    highlight_groups:
+      - column: "EventType"
+        values: ["A", "B"]
+        colors: ["red", "blue"]
+        label: ["Type A", "Type B"]
+        markersize: [2, 3]
+    threshold:
+      - y: 500
+        color: "gray"
+        linestyle: "--"
+      - x: 10
+        color: "red"
+        linestyle: ":"
+
+Author: Leonard Kramer, Bastion Technologies
+Version: 2025-06-14
+"""
+
+# -- Imports --
+import argparse
+import os
+import sys
+import pandas as pd
+import matplotlib as mpl
+import matplotlib.pyplot as plt
+from matplotlib.ticker import AutoMinorLocator, MultipleLocator
+import yaml
+import numpy as np
+import datetime
+from PIL import Image
+
+def generate_provenance(config_filename: str, notes: str = "") -> dict:
+    """
+    Generate a metadata dictionary for embedding into a PNG file.
+
+    Args:
+        config_filename (str): Path to the YAML or JSON config used.
+        notes (str): Optional comment or context string.
+
+    Returns:
+        dict: Metadata for use with plt.savefig(..., metadata=...)
+    """
+    program_name = os.path.basename(sys.argv[0])
+    config_name = os.path.basename(config_filename)
+    timestamp = datetime.datetime.now().isoformat(timespec="seconds")
+
+    metadata = {
+        "Author": "Leonard Kramer",
+        "Software": f"{program_name} v{__version__}",
+        "ConfigFile": config_name,
+        "Generated": timestamp,
+    }
+
+    if notes:
+        metadata["Comment"] = notes
+
+    return metadata
+
+def show_metadata(png_file):
+    im = Image.open(png_file)
+    if hasattr(im, "text"):
+        print("Embedded PNG Metadata:")
+        for k, v in im.text.items():
+            print(f"  {k}: {v}")
+    else:
+        print("No textual metadata found.")
+
+def load_filtered_csv(data_path, filters):
+    """Load CSV data and apply column-based filters."""
+    df = pd.read_csv(data_path)
+
+    for key, rule in filters.items():
+        if key not in df.columns:
+            print(f"Warning: Filter column '{key}' not found in data.")
+            continue
+
+        if isinstance(rule, list):
+            # Exact match from a list of allowed values
+            df = df[df[key].isin(rule)]
+        elif isinstance(rule, str):
+            # Logical expression, possibly with 'and'
+            try:
+                query_str = " and ".join([f"`{key}` {cond.strip()}" for cond in rule.split("and")])
+                df = df.query(query_str)
+            except Exception as ex:
+                print(f"Warning: Failed to apply filter on '{key}': {ex}")
+        else:
+            print(f"Warning: Unsupported filter type for '{key}': {type(rule)}")
+
+    return df
+
+def  get_group_by_config(df, plot2d):
+    group_by_cfg = plot2d.get("group_by")
+
+    if group_by_cfg is not None:
+        print("Detected group_by config.")
+        # Example: read the relevant fields
+        group_column = group_by_cfg["column"]
+
+        bins = group_by_cfg["bins"]
+
+        if group_column not in df.columns:
+            raise ValueError(f"Column '{group_column}' not found in data.")
+        
+        print(f"Grouping on column: {group_column}")
+        for b in bins:
+            print(f"Bin label: {b['label']}")
+            expression = b['expression']
+            print(f"Expression is: {expression}")
+
+def assign_group_label(x, bins):
+    for b in bins:
+        expr = b.get("expression")
+        label = b.get("label", "UNBINNED")
+
+        if expr is None:
+            continue
+
+        try:
+            result = eval(expr, {"__builtins__": None}, {"x": x})
+        except Exception as e:
+            raise ValueError(
+                f"Error evaluating expression '{expr}' for value {x}: {e}"
+            )
+
+        if result:
+            return label
+
+    return "UNBINNED"
+
+
+def main():
+    parser = argparse.ArgumentParser(description="2D scatter plot of x vs y from YAML/JSON config.")
+    parser.add_argument("config", nargs="?", help="Path to YAML or JSON config file")
+    parser.add_argument("--show-metadata", help="Show embedded metadata from PNG", metavar="PNG")
+
+    args = parser.parse_args()
+
+    if args.show_metadata:
+        show_metadata(args.show_metadata)
+        return
+
+    config_path = os.path.abspath(args.config)
+    config_dir = os.path.dirname(config_path)
+
+    with open(args.config, "r") as f:
+        config = yaml.load(f,Loader=yaml.CSafeLoader)
+#        config = yaml.safe_load(f)
+
+    plot2d = config.get("Plot2D")
+    if not plot2d:
+        raise ValueError("Missing 'Plot2D' block in config.")
+
+    # Load CSV
+    source = plot2d["source"]
+    data_path = os.path.normpath(os.path.join(config_dir, source))
+    ylabel = plot2d.get("ylabel",None)
+    filters = plot2d.get("filters", {})
+    df = load_filtered_csv(data_path, filters)
+    print(f"Loaded {len(df)} rows from '{source}'.")
+
+    # Axis configuration
+    x_conf = plot2d["x"]
+    yvars = plot2d.get("yvars")
+    if yvars is None:
+        yvars = [plot2d["y"]]  # fallback to single y
+    primary_y_conf = yvars[0]
+
+    x_col = x_conf.get("csvvar")
+    if not x_col:
+        raise ValueError("Missing 'x.csvvar' in config.")
+    if not yvars or not yvars[0].get("csvvar"):
+        raise ValueError("Missing 'y.csvvar' in config.")
+        raise ValueError("Both 'x.csvvar' and 'y.csvvar' must be specified.")
+
+    if x_col not in df.columns:
+        raise ValueError(f"CSV does not contain x-column: {x_col}")
+        raise ValueError(f"CSV does not contain required columns: {x_col}, {y_col}")
+
+    xdata = df[x_col] * x_conf.get("scale", 1.0) - x_conf.get("bias", 0.0)
+    y_col = primary_y_conf.get("csvvar")
+    ydata = df[y_col] * primary_y_conf.get("scale", 1.0) - primary_y_conf.get("bias", 0.0)
+
+    # === Set font sizes ===
+    plt.rcParams.update({
+        'font.size': 14,
+        'axes.titlesize': 16,
+        'axes.labelsize': 16,
+        'xtick.labelsize': 14,
+        'ytick.labelsize': 14,
+        'legend.fontsize': 12,
+    })
+
+    # === Create explicit axes ===
+    fig, ax1 = plt.subplots(figsize=(10, 6))
+
+    # === Main scatter plot for multiple yvars ===
+    symbol = plot2d.get("symbol", {})
+    default_color = symbol.get("color", "blue")
+    default_size = symbol.get("size", 40)
+    default_markers = symbol.get("markers", ["o", "s", "D", "^", "v", "x"])
+
+    
+    tick_interval = primary_y_conf.get("tick_interval")
+    if tick_interval:
+        ax1.yaxis.set_major_locator(MultipleLocator(tick_interval))
+
+    group_by_cfg = get_group_by_config(df,plot2d)
+
+    if group_by_cfg is not None:
+        column = group_by_cfg['column']
+        bins = group_by_cfg['bins']
+        for b in bins:
+            expression = b['expression']
+            label = b['label']
+            color = b['color']
+            marker = b['marker']
+
+    highlight_handles = []
+
+    for i, y_conf in enumerate(yvars):
+        y_col = y_conf.get("csvvar")
+        if y_col not in df.columns:
+            print(f"Warning: CSV does not contain column: {y_col}")
+            continue
+
+        ydata = df[y_col] * y_conf.get("scale", 1.0) - y_conf.get("bias", 0.0)
+        this_label = y_conf.get("label", y_col)
+        marker = y_conf.get("marker", default_markers[i % len(default_markers)])
+        color = y_conf.get("color", default_color)
+        size = y_conf.get("size",default_size) 
+
+        if ylabel is None:
+            ylabel = this_label
+
+        highlight_groups = plot2d.get("highlight_groups", [])
+    
+        group_by_cfg = plot2d.get("group_by")
+
+        if group_by_cfg:
+            group_column = group_by_cfg.get("column")
+            bins = group_by_cfg.get("bins", [])
+            highlight_group_title = group_by_cfg.get("title",  group_column)
+            if group_column is None:
+                raise ValueError("group_by config requires a 'column' field.")
+
+            if not bins:
+                raise ValueError("group_by config requires at least one bin definition.")
+
+            if group_column not in df.columns:
+                raise ValueError(
+                    f"group_by column '{group_column}' not found in CSV columns."
+                )
+            df["group_label"] = df[group_column].apply(
+                lambda x: assign_group_label(x, bins)
+            )
+
+#            df.to_csv("my_debug_output.csv", index=False)
+
+            unique_labels = df["group_label"].unique()
+
+            for label in unique_labels:
+                where_df_eq_label = df['group_label'] == label
+                subset = df[where_df_eq_label]
+                bin_def = next((b for b in bins if b.get("label") == label), {})
+
+                if bin_def:
+                    label = bin_def.get("label")
+                    color = bin_def.get("color", default_color)
+                    marker = bin_def.get("marker", default_markers)
+                    size = bin_def.get('size',default_size)
+                    title = bin_def.get('title',group_column)
+                    scatter = ax1.scatter(
+                        subset[x_col],
+                        ydata.loc[subset.index],
+                        color=color,
+                        marker=marker,
+                        s=size,
+                        label=label
+                    )
+                    highlight_handles.append(
+                        (
+                            scatter ,
+                            label
+                        )
+                    )
+                    # scatter = ax1.scatter(xsub, ysub, s=msize, alpha=0.8, 
+                    #                     c=gcolor, marker=marker, 
+                    #                     label=f"{label} ({col}={value})", zorder=10)
+                    # highlight_handles.append((scatter, label))
+
+        elif highlight_groups:
+            for group in highlight_groups:
+                
+                try:
+                    col = group.get("column")
+                except Exception as e:
+                    print(f"[ERROR] Problem retrieving 'column' from highlight group: {group}")
+                    print(f"Exception type: {type(e).__name__}, message: {e}")
+                    raise  # optional, re-raise to crash
+
+                highlight_group_title = group.get("title", col)
+                values = group.get("values", [])
+                colors = group.get("colors", [])
+                raw_labels = group.get("label",[])
+                markersizes = group.get("markersize", [default_size] * len(values))
+                if len(markersizes) != len(values):
+                    print(f"Warning: Mismatched 'values' and 'markersize' in highlight group on column '{col}'")
+                    continue
+                label_iter = iter(raw_labels) if isinstance(raw_labels, list) else None
+                if col not in df.columns:
+                    print(f"Warning: highlight group column '{col}' not in CSV.")
+                    continue
+                if len(values) != len(colors):
+                    print(f"Warning: Mismatched 'values' and 'colors' in highlight group on column '{col}'")
+                    continue
+                for value, gcolor, msize in zip(values, colors,markersizes):
+                    label = next(label_iter, f"{col}={value}") if label_iter else f"{col}={value}"
+                    subdf = df[df[col] == value]
+                    if subdf.empty:
+                        continue
+                    xsub = subdf[x_col] * x_conf.get("scale", 1.0) - x_conf.get("bias", 0.0)
+                    ysub = subdf[y_col] * y_conf.get("scale", 1.0) - y_conf.get("bias", 0.0)
+                    scatter = ax1.scatter(xsub, ysub, s=msize, alpha=0.8, 
+                                        c=gcolor, marker=marker, 
+                                        label=f"{label} ({col}={value})", zorder=10)
+                    highlight_handles.append((scatter, label))
+                          
+        else:
+            highlight_handles = None
+            ax1.scatter(xdata, ydata, 
+                        s=size, 
+                        alpha=0.8, 
+                        c=color, 
+                        marker=marker,
+                        label=this_label, 
+                        zorder=10)
+
+    # Optional legend
+    if len(yvars) > 1:
+        ax1.legend()
+
+    ax1.ticklabel_format(useOffset=False, axis='both')
+
+    # === Threshold lines ===
+    thresholds = plot2d.get("threshold")
+    if isinstance(thresholds, dict):
+        thresholds = [thresholds]
+    if isinstance(thresholds, list):
+        for t in thresholds:
+            y_thresh = t.get("y")
+            if isinstance(y_thresh, (int, float)):
+                ax1.axhline(
+                    y=y_thresh,
+                    color=t.get("color", "gray"),
+                    linewidth=t.get("linewidth", 1.0),
+                    linestyle=t.get("linestyle", "--"),
+                    zorder=0
+                )
+
+            x_thresh = t.get("x")
+            if isinstance(x_thresh, (int, float)):
+                ax1.axvline(
+                    x=x_thresh,
+                    color=t.get("color", "gray"),
+                    linewidth=t.get("linewidth", 1.0),
+                    linestyle=t.get("linestyle", "--"),
+                    zorder=0
+                )
+
+    # === Optional fixed markers ===
+    fixed_markers = plot2d.get("markers", [])
+    for m in fixed_markers:
+        try:
+            mx = m["x"]
+            my = m["y"]
+            mcolor = m.get("color", "black")
+            mstyle = m.get("marker", "x")
+            msize = m.get("size", 100)
+            mlabel = m.get("label")
+            scatter = ax1.scatter(mx, my, color=mcolor, marker=mstyle, s=msize, zorder=12, label=mlabel)
+            if mlabel and highlight_handles:
+                highlight_handles.append((scatter, mlabel))
+        except Exception as ex:
+            print(f"Warning: Failed to add marker: {ex}")
+
+    # === Axis labels and limits ===
+    ax1.set_xlabel(x_conf.get("label", x_col))
+    primary_label = plot2d.get("ylabel", primary_y_conf.get("label", y_col))
+    ax1.set_ylabel(primary_label)
+
+    def apply_lim(ax_func, lim):
+        if isinstance(lim, list) and len(lim) == 2:
+            try:
+                ax_func([float(lim[0]), float(lim[1])])
+            except Exception:
+                pass
+
+    apply_lim(ax1.set_xlim, x_conf.get("lim"))
+
+
+    x_tick_interval = x_conf.get("tick_interval")
+    if x_tick_interval:
+        try:
+            ax1.xaxis.set_major_locator(MultipleLocator(float(x_tick_interval)))
+        except Exception as e:
+            print(f"Warning: Failed to apply x tick interval: {e}")
+
+
+    apply_lim(ax1.set_ylim, primary_y_conf.get("lim"))
+
+    # === Grid and ticks ===
+    ax1.grid(True, color='lightgreen', zorder=0, linestyle=':', linewidth=0.6)
+    ax1.xaxis.set_minor_locator(AutoMinorLocator())
+    ax1.yaxis.set_minor_locator(AutoMinorLocator())
+    ax1.tick_params(axis='both', which='major', length=6, width=1.2, direction='in', top=True, right=True)
+    ax1.tick_params(axis='both', which='minor', length=3, width=0.8, direction='in', top=True, right=True, color='gray')
+
+    # === Secondary Y-axis ===
+    y2_conf = plot2d.get("y_secondary")
+    if y2_conf:
+        try:
+            ax2 = ax1.twinx()
+            y2_label = y2_conf.get("label", "Secondary Y")
+            y2_expr = y2_conf.get("conversion", "x")
+            y2_color = y2_conf.get("color", "gray")
+            tick_interval = y2_conf.get("tick_interval")
+
+            ax2.set_ylabel(y2_label, color=y2_color)
+            ax2.tick_params(axis='y', labelcolor=y2_color)
+
+            primary_ylim = ax1.get_ylim()
+            prime_ylim = np.array(primary_ylim)
+            y2lim = eval(y2_expr, {"x": prime_ylim})
+            ax2.set_ylim(y2lim)
+
+            ax2.yaxis.set_minor_locator(AutoMinorLocator())
+            ax2.tick_params(axis='y', which='major', length=6, width=1.2, direction='in', left=False, right=True)
+            ax2.tick_params(axis='y', which='minor', length=3, width=0.8, direction='in', left=False, right=True, color='gray')
+            if tick_interval:
+                ax2.yaxis.set_major_locator(MultipleLocator(tick_interval))
+
+        except Exception as ex:
+            raise RuntimeError(f"Failed to apply y_secondary axis: {ex}")
+
+    # === Title and save ===
+    title = plot2d.get("title")
+    if title:
+        ax1.set_title(title)
+
+    # -------------------------------------------------------------
+    # Retrieve optional legend settings from the config.
+    # If no legend section exists in YAML, defaults are used safely.
+    # --
+    legend_config = plot2d.get("legend", {})
+
+    # Location of the legend box (e.g. 'lower left', 'upper right', etc.)
+    legend_loc = legend_config.get("loc", "best")
+
+    # -------------------------------------------------------------
+    # Only create the legend if highlight groups were plotted.
+    # The legend helps identify highlight groups by color or marker.
+    # -------------------------------------------------------------
+    if highlight_handles:
+        handles, labels = zip(*highlight_handles)
+        n_items = len(labels)
+        ncol = 2 if n_items > 6 else 1  # You can tweak the threshold or make it smarter if needed
+
+        legend2 = ax1.legend(
+            handles, 
+            labels, 
+            loc=legend_loc, 
+            title=highlight_group_title,
+            ncol=ncol)
+        ax1.add_artist(legend2)
+
+    fig.tight_layout()
+
+    # --------------------------------------------------------
+    # Optional frame adjustments from YAML
+    # --------------------------------------------------------
+    frame_cfg = plot2d.get("frame", {})
+
+    # Set aspect ratio if provided
+    aspect = frame_cfg.get("aspect")
+    if aspect:
+        ax1.set_aspect(aspect)
+        print(f"Applied aspect ratio: {aspect}")
+
+    # Set x-axis limits if provided
+    xlim = frame_cfg.get("xlim")
+    if xlim:
+        ax1.set_xlim(xlim)
+        print(f"Applied x-limits: {xlim}")
+
+    # Set y-axis limits if provided
+    ylim = frame_cfg.get("ylim")
+    if ylim:
+        ax1.set_ylim(ylim)
+        print(f"Applied y-limits: {ylim}")
+
+    # Set axes position if provided (left, bottom, width, height in figure fraction)
+    position = frame_cfg.get("position")
+    if position:
+        ax1.set_position(position)
+        print(f"Applied axes position: {position}")
+
+    save_path = plot2d.get("save_to")
+    if not save_path:
+        # Derive from YAML file name
+        yaml_basename = os.path.splitext(os.path.basename(args.config))[0]
+        save_path = "_" + yaml_basename + ".png"
+
+    metadata = generate_provenance(args.config)
+
+    out_path = os.path.normpath(os.path.join(config_dir, save_path))
+    program_name = os.path.basename(sys.argv[0])
+    plt.savefig(out_path, dpi=300, metadata=metadata )
+    print(f"Plot saved to: {os.path.relpath(out_path)}")
+
+if __name__ == "__main__":
+    main()
+

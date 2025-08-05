@@ -1,0 +1,17 @@
+Plot2D:
+    source: bubble.csv
+    title: Bubble Dimension
+    x:
+        csvvar: MET(d)
+        label: Mission Elapsed Time (days)
+        lim: [0,10]
+    y:
+        csvvar: SIZE(km)
+        label: Largest Eclipse Bubble Asix (km)
+        lim: [0,1000]
+    
+    threshold:
+        x: 9.19
+        color: gray
+        linewidth: 2
+        linestyle: "--"

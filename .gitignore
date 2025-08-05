@@ -1,0 +1,38 @@
+# ---- Python compiled files ----
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# ---- Virtual environment directories ----
+venv/
+env/
+
+# ---- System files ----
+.DS_Store
+Thumbs.db
+
+# ---- IDE/editor settings ----
+.vscode/
+.idea/
+
+# ---- Plotxy generated files ----
+*.png
+*.jpg
+*.jpeg
+*.svg
+*.pdf
+
+# ---- Temporary or debug files ----
+*.log
+*.tmp
+*.bak
+*.swp
+*.swo
+
+# ---- Jupyter notebooks checkpoints (if used) ----
+.ipynb_checkpoints/
+
+# ---- OS-specific files ----
+ehthumbs.db
+desktop.ini
