@@ -10,10 +10,9 @@ Version: 0.1.0 (2025-06-14)
 
 ## **Overview**
 
-`plotxy` is a Python-based plotting utility that generates **customizable 2D scatter plots** from CSV data using a **YAML or JSON configuration file**.
+`plotxy` is a command-line utility that generates **customizable 2D scatter plots** from CSV data using a **YAML or JSON configuration file**.
 
-It is designed for flexibility, enabling you to quickly visualize mission data or other tabular datasets with minimal manual coding.
-All plot settings—including axis mapping, filtering, threshold lines, styling, and highlighting—are defined entirely in a configuration file.
+It is designed for speed and simplicity: all plot settings—including axis mapping, filtering, thresholds, and styling—are defined entirely in a configuration file. You run it like any other UNIX tool, without needing to type `python` manually.
 
 ---
 
@@ -36,22 +35,22 @@ All plot settings—including axis mapping, filtering, threshold lines, styling,
 
 ## **Usage**
 
-Run the script:
+First, ensure the script is executable:
 
 ```bash
-./plotxy.py bubble.yaml
+chmod +x plotxy
 ```
 
-Or with Python explicitly:
+Run the tool:
 
 ```bash
-python plotxy.py bubble.yaml
+./plotxy bubble.yaml
 ```
 
 To inspect metadata from a generated PNG:
 
 ```bash
-plotxy.py --show-metadata plot.png
+./plotxy --show-metadata plot.png
 ```
 
 ---
@@ -79,7 +78,7 @@ Plot2D:
     linestyle: "--"
 ```
 
-See comments in `plotxy.py` for all available configuration options.
+See comments in `plotxy` for all available configuration options.
 
 ---
 
@@ -91,7 +90,7 @@ See comments in `plotxy.py` for all available configuration options.
 Running:
 
 ```bash
-plotxy.py bubble.yaml
+./plotxy bubble.yaml
 ```
 
 will generate `_bubble.png` in the same directory.
@@ -119,9 +118,9 @@ pip install pandas matplotlib pyyaml pillow numpy
 
 ```
 plotxy/
-├─ plotxy.py        # Main plotting script
-├─ bubble.yaml      # Example configuration
-├─ bubble.csv       # Example data
+├─ plotxy          # Main plotting script (executable)
+├─ bubble.yaml     # Example configuration
+├─ bubble.csv      # Example data
 ├─ README.md
 └─ .gitignore
 ```
