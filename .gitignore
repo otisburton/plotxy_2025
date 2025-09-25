@@ -36,3 +36,7 @@ Thumbs.db
 # ---- OS-specific files ----
 ehthumbs.db
 desktop.ini
+
+
+# ---- Exception test image
+!_bubble.png

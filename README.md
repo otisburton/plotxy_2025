@@ -97,6 +97,11 @@ will generate `_bubble.png` in the same directory.
 
 ---
 
+The image in _bubble.png when rendered appears:
+
+![Example Plot](./_bubble.png)
+
+---
 ## **Dependencies**
 
 * Python 3.8+
